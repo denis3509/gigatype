@@ -4,7 +4,7 @@ ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 UUID=gigatype-status@denis3509.local
 DEST="${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions/$UUID"
 install -d "$DEST"
-for file in metadata.json extension.js stylesheet.css; do
+for file in metadata.json extension.js socket.js tuningMenu.js stylesheet.css; do
   install -m 0644 "$ROOT/extensions/$UUID/$file" "$DEST/$file"
 done
 if gnome-extensions enable "$UUID"; then

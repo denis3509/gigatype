@@ -1,5 +1,7 @@
 //! Incremental GigaAM recognition with reversible IBus composition on GNOME.
 
+mod tuning;
+
 use super::{audio, dirs_home, model, notify, runtime_dir, save_history,
     socket_path, MediaGuard, SoundCue, SuspendDetector, play_sound};
 use std::collections::VecDeque;
@@ -11,6 +13,8 @@ use std::process::{Child, Command};
 use std::sync::{atomic::{AtomicBool, Ordering}, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
+
+use tuning::{Settings, Tuning};
 
 const RATE: usize = 16_000;
 static STOP: AtomicBool = AtomicBool::new(false);
@@ -56,15 +60,15 @@ impl Bridge {
     }
 
     fn request(&self, op: &str, text: &str) -> Result<serde_json::Value, String> {
-        self.request_for_session(op, text, None)
+        self.send(serde_json::json!({"op": op, "text": text}))
     }
 
-    fn request_for_session(&self, op: &str, text: &str, session: Option<u64>) -> Result<serde_json::Value, String> {
+    fn send(&self, request: serde_json::Value) -> Result<serde_json::Value, String> {
         let mut stream = UnixStream::connect(runtime_dir().join("gigatype-live-ibus.sock"))
             .map_err(|error| format!("IBus bridge: {error}"))?;
         stream.set_read_timeout(Some(Duration::from_secs(3))).map_err(|error| error.to_string())?;
         stream.set_write_timeout(Some(Duration::from_secs(1))).map_err(|error| error.to_string())?;
-        writeln!(stream, "{}", serde_json::json!({"op": op, "text": text, "session": session}))
+        writeln!(stream, "{request}")
             .map_err(|error| error.to_string())?;
         let mut response = String::new();
         BufReader::new(stream).take(1024 * 1024).read_line(&mut response)
@@ -96,6 +100,7 @@ struct Request {
     session: u64,
     segment: u64,
     final_text: bool,
+    min_confidence: f32,
     samples: Vec<f32>,
 }
 
@@ -108,6 +113,7 @@ struct ResultText {
 
 struct Session {
     id: u64,
+    tuning: Tuning,
     recorder: Option<audio::Recorder>,
     media: Option<MediaGuard>,
     started: Instant,
@@ -130,9 +136,10 @@ impl Drop for Session {
 }
 
 impl Session {
-    fn start(id: u64, bridge: &Bridge) -> Result<Self, String> {
+    fn start(id: u64, bridge: &Bridge, tuning: Tuning) -> Result<Self, String> {
         eprintln!("GigaType live: event=session_start session={id}");
-        bridge.request_for_session("begin", "", Some(id))?;
+        bridge.send(serde_json::json!({"op": "begin", "session": id, "character_ms": tuning.character_ms}))?;
+        eprintln!("GigaType live: event=session_tuning session={id} settings={}", serde_json::json!(tuning));
         let media = MediaGuard::pause_playing();
         play_sound(SoundCue::Listening);
         let preferred = env::var("GIGATYPE_MICROPHONE").ok();
@@ -145,7 +152,7 @@ impl Session {
             }
         };
         let now = Instant::now();
-        Ok(Self { id, recorder: Some(recorder), media: Some(media), started: now,
+        Ok(Self { id, tuning, recorder: Some(recorder), media: Some(media), started: now,
             last_poll: now, last_preview: now, scanned: 0, segment_start: 0,
             segment: 0, voice_samples: 0, voice_end: 0, pending_finals: 0,
             hypotheses: VecDeque::new(), preview: String::new() })
@@ -175,7 +182,7 @@ impl Session {
             let end = audio.len().min(self.voice_end + RATE / 4);
             if end > self.segment_start {
                 queue.push_back(Request { session: self.id, segment: self.segment,
-                    final_text: true, samples: audio[self.segment_start..end].to_vec() });
+                    final_text: true, min_confidence: 0.0, samples: audio[self.segment_start..end].to_vec() });
                 self.pending_finals += 1;
             }
         }
@@ -220,9 +227,7 @@ pub fn daemon() -> Result<(), String> {
         .map_err(|error| error.to_string())?;
     listener.set_nonblocking(true).map_err(|error| error.to_string())?;
     let model = model::GigaAm::load_default()?;
-    let confidence = env::var("GIGATYPE_LIVE_MIN_CONFIDENCE").ok()
-        .and_then(|value| value.parse::<f32>().ok()).filter(|value| value.is_finite())
-        .unwrap_or(0.55).clamp(0.0, 1.0);
+    let mut settings = Settings::load();
     let (requests, incoming) = mpsc::channel::<Request>();
     let (outgoing, results) = mpsc::channel::<ResultText>();
     thread::spawn(move || {
@@ -234,7 +239,7 @@ pub fn daemon() -> Result<(), String> {
                 model.transcribe_samples(&job.samples)
                     .map(|text| model::Hypothesis { text, preview: String::new() })
             } else {
-                model.transcribe_partial(&job.samples, confidence)
+                model.transcribe_partial(&job.samples, job.min_confidence)
             };
             match &text {
                 Ok(hypothesis) => eprintln!("GigaType live: event=recognition session={} segment={} final={} audio_ms={} elapsed_ms={} chars={} reliable_chars={}",
@@ -255,10 +260,6 @@ pub fn daemon() -> Result<(), String> {
     let mut next_id = 0;
     let mut suspend = SuspendDetector::new();
     let mut checked_focus = Instant::now();
-    let interval = Duration::from_millis(env_u64("GIGATYPE_LIVE_INTERVAL_MS", 500).clamp(250, 5000));
-    let pause = env_u64("GIGATYPE_LIVE_PAUSE_MS", 1800).clamp(300, 5000) as usize * RATE / 1000;
-    let initial_audio = env_u64("GIGATYPE_LIVE_INITIAL_MS", 1200).clamp(300, 5000) as usize * RATE / 1000;
-    let confirmations = env_u64("GIGATYPE_LIVE_CONFIRMATIONS", 2).clamp(1, 4) as usize;
     let maximum = Duration::from_millis(env_u64("GIGATYPE_MAX_RECORDING_MS", 120_000).max(1000));
     let threshold = env::var("GIGATYPE_LIVE_SILENCE_RMS").ok()
         .and_then(|value| value.parse::<f32>().ok()).filter(|value| value.is_finite() && *value > 0.0)
@@ -268,9 +269,10 @@ pub fn daemon() -> Result<(), String> {
         libc::signal(libc::SIGTERM, stop_signal as *const () as libc::sighandler_t);
         libc::signal(libc::SIGINT, stop_signal as *const () as libc::sighandler_t);
     }
+    let tuning = settings.current;
     eprintln!("GigaType live: event=settings pid={} interval_ms={} pause_ms={} initial_ms={} confirmations={} min_confidence={} max_session_ms={}",
-        std::process::id(), interval.as_millis(), pause * 1000 / RATE, initial_audio * 1000 / RATE,
-        confirmations, confidence, maximum.as_millis());
+        std::process::id(), tuning.interval_ms, tuning.pause_ms, tuning.initial_ms,
+        tuning.confirmations, tuning.min_confidence, maximum.as_millis());
     eprintln!("GigaType live: ready; IBus inline composition, F9 start/stop, Shift+F9 cancel");
 
     while !STOP.load(Ordering::Relaxed) {
@@ -314,6 +316,7 @@ pub fn daemon() -> Result<(), String> {
                     }
                 } else {
                     let text = hypothesis.preview.split_whitespace().collect::<Vec<_>>().join(" ");
+                    let confirmations = session.tuning.confirmations;
                     session.hypotheses.push_back(text);
                     while session.hypotheses.len() > confirmations { session.hypotheses.pop_front(); }
                     if session.hypotheses.len() == confirmations {
@@ -365,6 +368,9 @@ pub fn daemon() -> Result<(), String> {
                 session.last_poll = Instant::now();
                 match snapshot {
                     Ok(audio) => {
+                        let pause = session.tuning.pause_ms as usize * RATE / 1000;
+                        let initial_audio = session.tuning.initial_ms as usize * RATE / 1000;
+                        let interval = Duration::from_millis(session.tuning.interval_ms);
                         session.scan(&audio, threshold);
                         if session.voice_samples > 0 && (audio.len().saturating_sub(session.voice_end) >= pause
                             || audio.len().saturating_sub(session.segment_start) >= RATE * 18) {
@@ -377,7 +383,8 @@ pub fn daemon() -> Result<(), String> {
                             && audio.len().saturating_sub(session.segment_start) >= initial_audio {
                             session.last_preview = Instant::now();
                             requests.send(Request { session: session.id, segment: session.segment,
-                                final_text: false, samples: audio[session.segment_start..].to_vec() })
+                                final_text: false, min_confidence: session.tuning.min_confidence,
+                                samples: audio[session.segment_start..].to_vec() })
                                 .map_err(|error| error.to_string())?;
                             busy = true;
                         }
@@ -400,7 +407,18 @@ pub fn daemon() -> Result<(), String> {
             Ok((mut stream, _)) => {
                 stream.set_read_timeout(Some(Duration::from_millis(500))).ok();
                 let mut command = String::new();
-                if BufReader::new(&stream).take(128).read_line(&mut command).is_err() { continue; }
+                if BufReader::new(&stream).take(512).read_line(&mut command).is_err() { continue; }
+                if !command.ends_with('\n') && command.len() == 512 { continue; }
+                if let Some(response) = settings.command(command.trim()) {
+                    match response {
+                        Ok(value) => { writeln!(stream, "{value}").ok(); }
+                        Err(error) => {
+                            eprintln!("GigaType live: event=tuning_save_error error={error}");
+                            writeln!(stream, "error: {error}").ok();
+                        }
+                    }
+                    continue;
+                }
                 if matches!(command.trim(), "toggle" | "cancel" | "quit") {
                     eprintln!("GigaType live: event=command command={} session={:?}", command.trim(), active.as_ref().map(|session| session.id));
                 }
@@ -412,7 +430,7 @@ pub fn daemon() -> Result<(), String> {
                     }.into()),
                     "toggle" if active.is_none() => {
                         next_id += 1;
-                        Session::start(next_id, &bridge).map(|session| {
+                        Session::start(next_id, &bridge, settings.current).map(|session| {
                             active = Some(session);
                             "recording (live mode)".into()
                         })

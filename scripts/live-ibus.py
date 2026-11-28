@@ -240,10 +240,7 @@ class DictationEngine(IBus.Engine):
         if common < len(self.text):
             self.preview(target[:common])
         remaining = len(target) - common
-        try:
-            character_ms = max(0, min(80, int(os.environ.get("GIGATYPE_LIVE_CHARACTER_MS", "12"))))
-        except ValueError:
-            character_ms = 12
+        character_ms = self.controller.character_ms
         if not remaining or not character_ms:
             self.preview(target)
             return
@@ -341,6 +338,11 @@ class Controller:
         self.engine = None
         self.engine_count = 0
         self.session = 0
+        try:
+            self.default_character_ms = max(0, min(80, int(os.environ.get("GIGATYPE_LIVE_CHARACTER_MS", "12"))))
+        except ValueError:
+            self.default_character_ms = 12
+        self.character_ms = self.default_character_ms
         self.active = False
         self.switching = False
         self.previous_engine = None
@@ -453,6 +455,7 @@ class Controller:
                 if self.active or self.switching:
                     raise RuntimeError("A dictation session is already active")
                 self.session = request.get("session") or self.session + 1
+                self.character_ms = max(0, min(80, int(request.get("character_ms", self.default_character_ms))))
                 self.context = self.bus.current_input_context()
                 diagnostic("begin", session=self.session, context=self.context)
                 if not self.context:

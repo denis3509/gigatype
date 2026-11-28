@@ -72,7 +72,7 @@ desktops keep the original record-then-insert mode. Requires `/usr/bin/python3`,
 This uses repeated recognition of the accumulated phrase with the existing local
 GigaAM v3 ONNX model, rather than a native streaming encoder. Updates are requested
 every 500 ms after at least 1200 ms of phrase audio; actual latency also includes
-inference time and confirmation. Only the common prefix of two consecutive
+inference time and confirmation. By default, only the common prefix of two consecutive
 confidence-filtered hypotheses is previewed. The first token below the configured
 posterior threshold holds back the remaining draft until it becomes more reliable
 or final recognition completes. If the stable prefix becomes empty or merely
@@ -170,10 +170,20 @@ On GNOME Shell 46, install the optional status extension from this checkout:
 ./scripts/install-gnome-extension.sh
 ```
 
-It shows only a microphone icon: muted while idle, green while recording or
-recognizing, and disabled when the daemon is unavailable. There is no visible
-status text; accessible status descriptions remain available. It is intentionally non-interactive so it does not take focus
-from the dictation field. Continue using F9 and Shift+F9 as usual.
+The top bar shows a muted microphone while idle and a green microphone while
+recording or recognizing. Click the microphone while idle to open tuning.
+
+- Edit the initial audio required for a draft, refresh interval, confirmation
+  count, confidence threshold, pause before committing, and character reveal speed.
+- **Быстрее** sets 800 ms initial audio, 350 ms between updates, and two
+  confirmations. **По умолчанию** restores defaults from the service environment.
+- **Применить** saves the settings for the next dictation session. The current
+  session keeps the values it started with. No service restart is required when
+  changing values in the panel.
+
+The daemon saves overrides in `$XDG_CONFIG_HOME/gigatype/live-tuning.json`
+(`~/.config/gigatype/live-tuning.json` by default). Applying defaults removes
+that override. The log records the effective values at the start of each session.
 
 The extension polls the existing local status socket asynchronously every 500 ms;
 requests have a timeout and all timers/connections are cleaned up on disable.
