@@ -14,6 +14,41 @@ const FIELDS = [
     {key: 'character_ms', label: 'Шаг анимации', hint: 'Задержка на символ, 0 — мгновенно', min: 0, max: 80, step: 2, unit: ' мс'},
 ];
 
+// These profiles tune GigaAM. Only the documented source parameters are copied.
+const BALANCED = {
+    initial_ms: 800, interval_ms: 350, confirmations: 2,
+    min_confidence: 0.45, pause_ms: 1100, character_ms: 12,
+};
+
+const PROFILES = [
+    {
+        name: 'Google Gboard', hint: 'Пауза 700 мс · аналог',
+        settings: {...BALANCED, initial_ms: 650, interval_ms: 300,
+            confirmations: 1, pause_ms: 700, character_ms: 0},
+    },
+    {
+        name: 'Kaldi', hint: 'Пауза 1 с из правил Kaldi',
+        settings: {...BALANCED, pause_ms: 1000},
+    },
+    {
+        name: 'sherpa-onnx', hint: 'Пауза 1,2 с после речи',
+        settings: {...BALANCED, pause_ms: 1200},
+    },
+    {
+        name: 'Whisper-Streaming', hint: 'Шаг 1 с · два совпадения',
+        settings: {...BALANCED, initial_ms: 1000, interval_ms: 1000,
+            min_confidence: 0, pause_ms: 1800, character_ms: 0},
+    },
+    {
+        name: 'Быстрый', hint: 'Пауза 800 мс · два совпадения',
+        settings: {...BALANCED, pause_ms: 800},
+    },
+    {
+        name: 'Сбалансированный', hint: 'Пауза 1,1 с · два совпадения',
+        settings: BALANCED,
+    },
+];
+
 export class TuningMenu {
     constructor(menu) {
         this._menu = menu;
@@ -32,18 +67,27 @@ export class TuningMenu {
         menu.addMenuItem(wrapper);
 
         content.add_child(new St.Label({text: 'GIGATYPE / ДИКТОВКА', style_class: 'gigatype-tuning-title'}));
-        const presets = new St.BoxLayout({style_class: 'gigatype-tuning-actions'});
-        this._fast = this._button('Быстрее', () => {
-            this._draft = {...this._draft, initial_ms: 800, interval_ms: 350, confirmations: 2};
-            this._changed();
-        });
+        const profilesHeader = new St.BoxLayout({style_class: 'gigatype-tuning-actions'});
+        profilesHeader.add_child(new St.Label({
+            text: 'Профили GigaAM', style_class: 'gigatype-tuning-field',
+            x_expand: true, y_align: Clutter.ActorAlign.CENTER,
+        }));
         this._reset = this._button('По умолчанию', () => {
             this._draft = {...this._defaults};
             this._changed();
         });
-        presets.add_child(this._fast);
-        presets.add_child(this._reset);
-        content.add_child(presets);
+        profilesHeader.add_child(this._reset);
+        content.add_child(profilesHeader);
+
+        this._profiles = [];
+        const profiles = new St.BoxLayout({vertical: true, style_class: 'gigatype-tuning-profiles'});
+        for (let i = 0; i < PROFILES.length; i += 2) {
+            const pair = new St.BoxLayout({style_class: 'gigatype-tuning-profiles'});
+            for (const profile of PROFILES.slice(i, i + 2))
+                pair.add_child(this._buildProfile(profile));
+            profiles.add_child(pair);
+        }
+        content.add_child(profiles);
 
         const scroll = new St.ScrollView({
             style_class: 'gigatype-tuning-scroll',
@@ -70,6 +114,24 @@ export class TuningMenu {
     _button(label, callback, style = '') {
         const button = new St.Button({label, can_focus: true, style_class: `gigatype-tuning-button ${style}`});
         button.connect('clicked', callback);
+        return button;
+    }
+
+    _buildProfile(profile) {
+        const button = new St.Button({
+            can_focus: true, x_expand: true,
+            accessible_name: `${profile.name}. ${profile.hint}`,
+            style_class: 'gigatype-tuning-button gigatype-tuning-profile',
+        });
+        const labels = new St.BoxLayout({vertical: true, style_class: 'gigatype-tuning-labels'});
+        labels.add_child(new St.Label({text: profile.name, style_class: 'gigatype-tuning-field'}));
+        labels.add_child(new St.Label({text: profile.hint, style_class: 'gigatype-tuning-hint'}));
+        button.set_child(labels);
+        button.connect('clicked', () => {
+            this._draft = {...profile.settings};
+            this._changed();
+        });
+        this._profiles.push({profile, button});
         return button;
     }
 
@@ -101,7 +163,7 @@ export class TuningMenu {
     }
 
     _same(left, right) {
-        return FIELDS.every(({key}) => left[key] === right[key]);
+        return FIELDS.every(({key}) => Math.abs(left[key] - right[key]) < 1e-6);
     }
 
     _changed() {
@@ -126,7 +188,13 @@ export class TuningMenu {
             setEnabled(minus, enabled && amount > field.min);
             setEnabled(plus, enabled && amount < field.max);
         }
-        setEnabled(this._fast, enabled);
+        for (const {profile, button} of this._profiles) {
+            setEnabled(button, enabled);
+            if (this._draft && this._same(this._draft, profile.settings))
+                button.add_style_class_name('gigatype-tuning-profile-selected');
+            else
+                button.remove_style_class_name('gigatype-tuning-profile-selected');
+        }
         setEnabled(this._reset, enabled);
         setEnabled(this._apply, enabled && !this._same(this._draft, this._current));
     }

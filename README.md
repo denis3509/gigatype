@@ -175,8 +175,17 @@ recording or recognizing. Click the microphone while idle to open tuning.
 
 - Edit the initial audio required for a draft, refresh interval, confirmation
   count, confidence threshold, pause before committing, and character reveal speed.
-- **Быстрее** sets 800 ms initial audio, 350 ms between updates, and two
-  confirmations. **По умолчанию** restores defaults from the service environment.
+- Choose a profile to fill in the controls. **Google Gboard** is an experimental
+  approximation with one confirmation and a 700 ms pause. **Kaldi** uses its 1 s
+  silence rule as a fixed pause, and **sherpa-onnx** uses its 1.2 s speech rule.
+  **Whisper-Streaming** uses a 1 s update interval and two matching results.
+  Every profile runs GigaAM locally. Only the listed source settings are borrowed.
+  See the [Kaldi rules](https://github.com/kaldi-asr/kaldi/blob/master/src/online2/online-endpoint.h),
+  [sherpa-onnx defaults](https://github.com/k2-fsa/sherpa-onnx/blob/master/sherpa-onnx/python/sherpa_onnx/online_recognizer.py),
+  and [Whisper-Streaming paper](https://aclanthology.org/2023.ijcnlp-demo.3/).
+- The local **Быстрый** and **Сбалансированный** profiles both use two
+  confirmations, with 800 ms and 1100 ms pauses respectively.
+  **По умолчанию** restores defaults from the service environment.
 - **Применить** saves the settings for the next dictation session. The current
   session keeps the values it started with. No service restart is required when
   changing values in the panel.

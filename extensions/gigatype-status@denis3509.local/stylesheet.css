@@ -12,9 +12,9 @@
 .gigatype-tuning-wrapper { padding: 0; }
 .gigatype-tuning-content { width: 452px; padding: 18px; spacing: 13px; font-family: monospace; }
 .gigatype-tuning-title { font-size: 17px; font-weight: bold; }
-.gigatype-tuning-actions, .gigatype-tuning-fields { spacing: 8px; }
+.gigatype-tuning-actions, .gigatype-tuning-fields, .gigatype-tuning-profiles { spacing: 8px; }
 .gigatype-tuning-actions .gigatype-tuning-button { padding: 8px 13px; }
-.gigatype-tuning-scroll { max-height: 370px; }
+.gigatype-tuning-scroll { max-height: 325px; }
 .gigatype-tuning-fields { padding-right: 8px; }
 .gigatype-tuning-row {
     spacing: 10px;
@@ -40,3 +40,6 @@
 .gigatype-tuning-button:focus, .gigatype-tuning-apply { border-color: #cba6f7; color: #cba6f7; }
 .gigatype-tuning-apply { padding: 9px; }
 .gigatype-tuning-button:disabled { color: #a6adc8; border-color: #585b70; opacity: 0.55; }
+
+.gigatype-tuning-profile { width: 196px; padding: 8px 10px; text-align: left; }
+.gigatype-tuning-profile-selected { border-color: #cba6f7; color: #cba6f7; }
