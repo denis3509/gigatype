@@ -270,6 +270,14 @@ class DictationEngine(IBus.Engine):
         self.target = ""
         self.preview("")
 
+    def commit_composition(self, value):
+        self.stop_animation()
+        # Let the client replace its live composition with the final text.
+        # Ending the composition first sends a separate cancellation to the field.
+        self.commit_text(IBus.Text.new_from_string(value))
+        self.clear()
+        self.before = (self.before + value)[-512:]
+
     def begin_context(self):
         self.clear()
         self.composition_started = False
@@ -413,9 +421,7 @@ class Controller:
             if engine:
                 if was_active and commit_here and draft:
                     # Freeze exactly what was visible, before letting a key through.
-                    engine.clear()
-                    engine.commit_text(IBus.Text.new_from_string(draft))
-                    engine.before = (engine.before + draft)[-512:]
+                    engine.commit_composition(draft)
                     diagnostic("cancel_draft_dispatched", session=self.session,
                                reason=reason, chars=len(draft), application_ack=False)
                 else:
@@ -516,11 +522,12 @@ class Controller:
                     value = self.engine.prepare(value)
                     diagnostic("commit_requested", session=self.session, chars=len(value), draft_chars=len(self.engine.text))
                     self.engine.composition_started = True
-                    self.engine.clear()
                     if value:
-                        self.engine.commit_text(IBus.Text.new_from_string(value))
-                        self.engine.before = (self.engine.before + value)[-512:]
-                        diagnostic("commit_dispatched", session=self.session, chars=len(value), application_ack=False)
+                        self.engine.commit_composition(value)
+                        diagnostic("commit_dispatched", session=self.session, chars=len(value),
+                                   preedit_cleared_after_commit=True, application_ack=False)
+                    else:
+                        self.engine.clear()
                 reply({"ok": True})
             elif op in {"cancel", "end", "shutdown"}:
                 self.cancel("request_" + op)
